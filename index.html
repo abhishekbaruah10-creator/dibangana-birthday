@@ -31,6 +31,7 @@
       padding: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Nunito", "Comic Sans MS", sans-serif;
       background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 55%, var(--bg-bot) 100%);
@@ -42,6 +43,7 @@
       position: relative;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       max-width: 520px;
       margin: 0 auto;
       overflow: hidden;
@@ -345,13 +347,17 @@
       position: relative;
       flex: 1;
       width: 100%;
+      min-height: 0;
       overflow: hidden;
       z-index: 15;
     }
 
+    /* Fixed anchor: top: 0; left: 0 so translate3d(x, y, 0) maps directly to arena coordinates */
     .balloon {
       position: absolute;
-      bottom: -130px;
+      top: 0;
+      left: 0;
+      padding: 8px;
       cursor: pointer;
       display: flex;
       flex-direction: column;
@@ -496,7 +502,6 @@
       background: #2b2b2b;
     }
 
-    /* Bigger tap area for candles */
     .candle::after {
       content: "";
       position: absolute;
@@ -910,7 +915,6 @@
       }
 
       function playBirthdayTune() {
-        // Happy Birthday melody (first phrase + celebratory chord)
         const notes = [
           [261.63, 0.22, 0.00], [261.63, 0.14, 0.24], [293.66, 0.36, 0.40],
           [261.63, 0.36, 0.78], [349.23, 0.36, 1.16], [329.63, 0.62, 1.54],
@@ -927,8 +931,8 @@
       let particles = [];
 
       function resizeCanvas() {
-        canvas.width = appEl.clientWidth;
-        canvas.height = appEl.clientHeight;
+        canvas.width = appEl.clientWidth || window.innerWidth;
+        canvas.height = appEl.clientHeight || window.innerHeight;
       }
       resizeCanvas();
       window.addEventListener("resize", resizeCanvas);
@@ -1022,6 +1026,8 @@
       let score = 0;
       let gameActive = false;
       let spawnTimer = null;
+      let rafId = null;
+      let lastFrameTime = 0;
       let activeBalloons = [];
 
       const BALLOON_THEMES = [
@@ -1053,7 +1059,7 @@
         setTimeout(() => el.remove(), 950);
       }
 
-      function spawnBalloon() {
+      function spawnBalloon(initialOffsetY = null) {
         if (!gameActive) return;
         const isGolden = Math.random() < 0.24;
         const theme = isGolden
@@ -1062,23 +1068,29 @@
 
         const el = document.createElement("div");
         el.className = "balloon" + (isGolden ? " golden" : "");
-        const width = isGolden ? 76 : (62 + Math.random() * 18);
+        const width = isGolden ? 76 : (64 + Math.random() * 16);
         const height = width * 1.22;
 
         el.innerHTML = `<div class="balloon-orb" style="--b-w:${width}px;--b-h:${height}px;--c1:${theme.c1};--c2:${theme.c2}">${theme.icon}</div><div class="balloon-string"></div>`;
 
-        const arenaW = arena.clientWidth;
-        const arenaH = arena.clientHeight;
-        const startX = 14 + Math.random() * Math.max(40, arenaW - width - 28);
+        const arenaW = arena.clientWidth || appEl.clientWidth || window.innerWidth;
+        const arenaH = arena.clientHeight || Math.max(360, window.innerHeight - 110);
+        const startX = 12 + Math.random() * Math.max(40, arenaW - width - 36);
+        const startY = initialOffsetY !== null ? initialOffsetY : arenaH + 10;
+
+        // Speed in pixels per second (consistent on 60Hz, 90Hz, and 120Hz phones)
+        const speedPxPerSec = isGolden
+          ? (135 + Math.random() * 45)
+          : (95 + Math.random() * 55);
 
         const bObj = {
           el,
           x: startX,
-          y: arenaH + 20,
-          speed: isGolden ? (2.5 + Math.random() * 1.1) : (1.7 + Math.random() * 1.2),
+          y: startY,
+          speed: speedPxPerSec,
           wobblePhase: Math.random() * Math.PI * 2,
-          wobbleSpeed: 0.03 + Math.random() * 0.03,
-          wobbleAmp: 14 + Math.random() * 14,
+          wobbleSpeed: 1.8 + Math.random() * 1.4,
+          wobbleAmp: 12 + Math.random() * 14,
           popped: false,
           isGolden
         };
@@ -1121,51 +1133,61 @@
         activeBalloons.push(bObj);
       }
 
-      function gameLoop() {
+      function gameLoop(timestamp) {
         if (!gameActive) return;
+        if (!lastFrameTime) lastFrameTime = timestamp;
+        const dt = Math.min(0.05, (timestamp - lastFrameTime) / 1000);
+        lastFrameTime = timestamp;
+
         for (let i = activeBalloons.length - 1; i >= 0; i--) {
           const b = activeBalloons[i];
           if (b.popped) {
             activeBalloons.splice(i, 1);
             continue;
           }
-          b.y -= b.speed;
-          b.wobblePhase += b.wobbleSpeed;
+          b.y -= b.speed * dt;
+          b.wobblePhase += b.wobbleSpeed * dt;
           const dx = Math.sin(b.wobblePhase) * b.wobbleAmp;
           b.el.style.transform = `translate3d(${b.x + dx}px, ${b.y}px, 0)`;
 
-          if (b.y < -160) {
+          if (b.y < -180) {
             b.el.remove();
             activeBalloons.splice(i, 1);
           }
         }
-        requestAnimationFrame(gameLoop);
+        rafId = requestAnimationFrame(gameLoop);
       }
 
       function startBalloonGame() {
+        clearInterval(spawnTimer);
+        if (rafId) cancelAnimationFrame(rafId);
+
         score = 0;
         updateProgress();
         arena.innerHTML = "";
         activeBalloons = [];
         gameActive = true;
+        lastFrameTime = 0;
         showScreen("game");
 
-        // Spawn an initial burst so balloons appear immediately
-        spawnBalloon();
-        setTimeout(spawnBalloon, 260);
-        setTimeout(spawnBalloon, 520);
+        const arenaH = arena.clientHeight || Math.max(360, window.innerHeight - 110);
 
-        clearInterval(spawnTimer);
+        // Spawn an immediate wave already entering the screen
+        spawnBalloon(arenaH - 120);
+        spawnBalloon(arenaH - 50);
+        spawnBalloon(arenaH + 10);
+
         spawnTimer = setInterval(() => {
           if (activeBalloons.length < 11) spawnBalloon();
-        }, 620);
+        }, 650);
 
-        requestAnimationFrame(gameLoop);
+        rafId = requestAnimationFrame(gameLoop);
       }
 
       function finishBalloonGame() {
         gameActive = false;
         clearInterval(spawnTimer);
+        if (rafId) cancelAnimationFrame(rafId);
         activeBalloons.forEach((b) => b.el.remove());
         activeBalloons = [];
         launchFireworks(3);
